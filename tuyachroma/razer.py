@@ -440,15 +440,41 @@ class RazerUnavailable(Exception):
 SDK_SERVICE_EXE = "rzsdkservice.exe"
 
 
+def is_sdk_service(exe_name: str) -> bool:
+    """Is this Razer's Chroma SDK service? RzSDKService.exe for years; a Synapse
+    update may rename it (e.g. RzChromaSDKService.exe), so any "Rz...SDK..." counts."""
+    name = exe_name.lower()
+    return name == SDK_SERVICE_EXE or (name.startswith("rz") and "sdk" in name
+                                       and name.endswith(".exe"))
+
+
 def razer_service_running() -> bool:
-    """Is Razer's Chroma SDK service (RzSDKService.exe) running? (Windows)"""
-    return process_running(SDK_SERVICE_EXE)
+    """Is Razer's Chroma SDK service running? (Windows)"""
+    names = process_names()
+    if names is None:
+        return True  # cannot tell; assume running
+    return any(is_sdk_service(n) for n in names)
+
+
+def razer_processes() -> list[str]:
+    """Running Razer programs (for the log: what a Synapse update changed)."""
+    names = process_names() or []
+    return sorted({n for n in names
+                   if n.lower().startswith(("rz", "razer")) and n.lower().endswith(".exe")})
 
 
 def process_running(exe_name: str) -> bool:
     """Is a process with this executable name running? (Windows)"""
+    names = process_names()
+    if names is None:
+        return sys.platform == "win32"  # cannot tell; assume running
+    return any(n.lower() == exe_name.lower() for n in names)
+
+
+def process_names() -> list[str] | None:
+    """Executable names of the running processes; None if they can't be listed."""
     if sys.platform != "win32":
-        return False
+        return []
     from ctypes import wintypes as W  # noqa: PLC0415
 
     class PROCESSENTRY32W(C.Structure):
@@ -467,16 +493,16 @@ def process_running(exe_name: str) -> bool:
     k32.CloseHandle.argtypes = [W.HANDLE]
     snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if not snap or snap == W.HANDLE(-1).value:
-        return True  # cannot tell; assume running
+        return None
+    names: list[str] = []
     try:
         entry = PROCESSENTRY32W()
         entry.dwSize = C.sizeof(PROCESSENTRY32W)
         ok = k32.Process32FirstW(snap, C.byref(entry))
         while ok:
-            if entry.szExeFile.lower() == exe_name.lower():
-                return True
+            names.append(entry.szExeFile)
             ok = k32.Process32NextW(snap, C.byref(entry))
-        return False
+        return names
     finally:
         k32.CloseHandle(snap)
 
@@ -491,8 +517,9 @@ class ChromaReader:
     def __init__(self, devices: list[str]) -> None:
         if sys.platform != "win32":
             raise RazerUnavailable("Razer Chroma can only be read on Windows")
-        if not razer_service_running():
-            raise RazerUnavailable("Razer Synapse / Chroma SDK (RzSDKService) nie działa")
+        # The shared memory decides whether Synapse is there; the service's name
+        # only lets the sync notice Synapse closing (see service_seen).
+        self.service_seen = razer_service_running()
         from ctypes import wintypes as W  # noqa: PLC0415
 
         self._W = W
@@ -567,9 +594,9 @@ class ChromaReader:
     def _open_device(self, spec: DeviceSpec) -> None:
         mapping = self._k32.OpenFileMappingW(self.FILE_MAP_READ, False, spec.file_name)
         if not mapping:
-            raise RazerUnavailable(
-                f"Shared memory for {spec.name} not found (is Razer Synapse running?)"
-            )
+            raise RazerUnavailable("Razer Synapse / Chroma SDK nie działa" if not self.service_seen
+                                   else f"Shared memory for {spec.name} not found (is Razer "
+                                        "Synapse running?)")
         view = self._k32.MapViewOfFile(mapping, self.FILE_MAP_READ, 0, 0, C.sizeof(spec.struct))
         if not view:
             self._k32.CloseHandle(mapping)

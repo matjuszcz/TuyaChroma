@@ -122,3 +122,37 @@ def test_restore_mode_leaves_bulbs_alone_without_game(monkeypatch) -> None:
         assert wait_for(lambda: all(b.sent[-1] == ("multi", HA_STATE) for b in bulbs.values()), 6)
     finally:
         service.stop()
+
+
+def test_renamed_sdk_service_does_not_make_the_lights_flicker(monkeypatch) -> None:
+    """A Synapse update renames the SDK service: the frames still flow, so the
+    lights stay synced instead of being given back every few seconds."""
+    world, bulbs, workers, service, config = make(monkeypatch)
+    opened = []
+    real_reader = world.reader
+
+    def reader(sources):
+        r = real_reader(sources)
+        r.service_seen = False  # not found by name
+        opened.append(r)
+        return r
+
+    service._reader_factory = reader
+    service._service_check = lambda: False  # the old name is gone
+    world.game_color = (255, 0, 0)
+    service.start(config)
+    try:
+        assert wait_for(lambda: all(w.status == STATUS_SYNC for w in workers), 3)
+        time.sleep(0.5)  # 10 service checks
+        assert len(opened) == 1 and service.game_active
+    finally:
+        service.stop()
+
+
+def test_sdk_service_names() -> None:
+    from tuyachroma import razer
+
+    for name in ("RzSDKService.exe", "rzsdkservice.exe", "RzChromaSDKService.exe", "RzSdkServer.exe"):
+        assert razer.is_sdk_service(name), name
+    for name in ("RazerAppEngine.exe", "Razer Synapse Service.exe", "rzsdk.dll", "notepad.exe"):
+        assert not razer.is_sdk_service(name), name

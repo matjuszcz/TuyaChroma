@@ -29,7 +29,7 @@ while it runs.
 
 ## Commands
 - Tests (Linux needs xvfb for Tk): `xvfb-run -a python -m pytest -q`. Baseline:
-  345 passed, 11 skipped. Run it twice after changes (timing tests).
+  347 passed, 11 skipped. Run it twice after changes (timing tests).
 - Lint: `python -m pyflakes tuyachroma tests`
 - GUI screenshot: build a Tk app with test data under xvfb (see tests/test_app.py
   for how to construct `App`).
@@ -95,7 +95,11 @@ Other rules:
     news, or via the lights table's right-click menu / a manual speed change.
   - `update_config` applies changes live, without reconnecting.
 - `player.py`: Chroma SDK output. `yielded` means the devices were handed to a game.
-- `razer.py`: reads Chroma frames. Control messages (Init/Resume/Active continue;
+- `razer.py`: reads Chroma frames. The SDK service is recognised by name
+  (`is_sdk_service`: RzSDKService.exe or any "Rz...SDK....exe", in case a Synapse
+  update renames it); the reader opens the shared memory without it
+  (`service_seen`), and the engine's 3 s "Synapse closed" check only runs when it
+  was seen. Each run logs "Razer programs running: …" once. Control messages (Init/Resume/Active continue;
   UnInit/Default/Suspend/Invalid end) are looked past.
 - `render.py`, `profiles.py`: effect renderer (static, spectrum, breathing, wave,
   wheel, ambient, …). `EffectClock` is the shared clock.

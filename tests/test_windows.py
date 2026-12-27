@@ -46,6 +46,7 @@ def test_process_running() -> None:
     assert razer.process_running(exe)
     assert not razer.process_running("definitely-not-running-123.exe")
     assert razer.razer_service_running() is False  # no Synapse on the build machine
+    assert exe in razer.process_names() and razer.razer_processes() == []
 
 
 def test_reader_reads_published_memory(monkeypatch) -> None:

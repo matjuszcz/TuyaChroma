@@ -25,6 +25,7 @@ from .razer import (
     Frame,
     RazerUnavailable,
     RGB,
+    razer_processes,
     razer_service_running,
 )
 from .razer_out import NativeChroma
@@ -718,6 +719,7 @@ class SyncService:
         clock = EffectClock(step)
         last_profile: tuple | None = None
         warned_no_apps = False
+        warned_service = False
         reader: ChromaReader | None = None
         last_check = time.monotonic()
 
@@ -743,7 +745,9 @@ class SyncService:
                 try:
                     if reader is not None and time.monotonic() - last_check > SERVICE_CHECK_INTERVAL:
                         last_check = time.monotonic()
-                        if not self._service_check():
+                        # (a service not seen when connecting - renamed by a Synapse
+                        # update? - can't tell Synapse closing: the frames still flow)
+                        if getattr(reader, "service_seen", True) and not self._service_check():
                             # Synapse closed / PC shutting down: shared memory keeps the
                             # last frame, so don't trust it - give the bulbs back.
                             _LOGGER.warning("Razer SDK service stopped, releasing bulbs")
@@ -755,6 +759,14 @@ class SyncService:
                         try:
                             reader = self._reader_factory(sources)
                             self._set_status("połączono z Razer Chroma", "ok")
+                            if not warned_service:
+                                warned_service = True  # (once a run: what runs after an update)
+                                found = getattr(reader, "service_seen", True)
+                                _LOGGER.log(logging.INFO if found else logging.WARNING,
+                                            "Razer programs running: %s%s",
+                                            ", ".join(razer_processes()) or "none",
+                                            "" if found else " - the Chroma SDK service isn't "
+                                            "among them by name: reading it anyway")
                         except (RazerUnavailable, OSError) as err:
                             self._set_status(f"Razer niedostępny: {err}", "error")
                             self._stop.wait(5)
