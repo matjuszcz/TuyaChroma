@@ -15,7 +15,7 @@ import time
 
 from . import __version__, updater, winsys
 from .config import config_dir, load
-from .engine import SyncService
+from .engine import SHUTDOWN_TIMEOUT, SyncService
 from .redact import RedactSecrets
 
 _LOGGER = logging.getLogger("tuyachroma")
@@ -227,9 +227,12 @@ def main(argv: list[str] | None = None) -> int:
             app_holder[0].request_razer_refresh()
 
     winsys.start_system_event_listener(
-        on_shutdown=lambda: service.stop(timeout=4),
-        on_suspend=lambda: service.stop(timeout=4),
+        # Windows waits for the shutdown query (the reason "Przywracanie żarówek
+        # Tuya" shows if it takes long): time for a light that must reconnect first
+        on_shutdown=lambda: service.give_back("Windows is shutting down", SHUTDOWN_TIMEOUT),
+        on_suspend=lambda: service.give_back("Going to sleep", 4),
         on_resume=on_resume,
+        on_shutdown_cancelled=on_resume,
         on_devices_changed=on_devices_changed,
     )
 

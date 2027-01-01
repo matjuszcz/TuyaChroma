@@ -521,15 +521,21 @@ class BulbWorker(threading.Thread):
                 self._disconnect()
                 # 5 s, 10 s, then every 15 s: a switched-off bulb
                 # costs nothing, and one switched on is taken over ~15 s after it joins Wi-Fi.
-                self._stopping.wait(min(RETRY_FIRST * 2 ** (failures - 1), RETRY_MAX))
+                # (exponent capped: after ~4 h offline 2**failures overflowed a float
+                # and ended the light's thread - 1.17.2 log)
+                self._stopping.wait(min(RETRY_FIRST * 2 ** min(failures - 1, 8), RETRY_MAX))
         for attempt in range(2):
             try:
                 if self._in_sync_mode:
                     if self._dev is None:
                         self._connect()
                     else:
-                        # don't follow the last color too fast (some lights drop it)
-                        time.sleep(min(self._interval(), 0.5))
+                        # don't follow the last color too fast (some lights drop it) -
+                        # only as long as needed: at a shutdown every moment counts
+                        last = self.last_sent[0] if self.last_sent else 0.0
+                        gap = min(self._interval(), 0.5) - (time.monotonic() - last)
+                        if gap > 0:
+                            time.sleep(gap)
                     self._restore()
                 break
             except Exception as err:  # noqa: BLE001
@@ -963,7 +969,9 @@ class BulbWorker(threading.Thread):
         if values:
             # not confirmed: an error -> reconnect, and the restore is tried again
             self._drain()
-            check_reply(self._set_values(values), "restore")
+            # done at the light's ack: waiting for its status message too cost up
+            # to the whole reply timeout - at a shutdown Windows may not wait that long
+            check_reply(self._set_values(values, first_answer=True), "restore")
         else:
             _LOGGER.warning("%s: state before takeover unknown - nothing to give back", self.cfg.name)
         self._original = {}

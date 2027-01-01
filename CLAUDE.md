@@ -29,7 +29,7 @@ while it runs.
 
 ## Commands
 - Tests (Linux needs xvfb for Tk): `xvfb-run -a python -m pytest -q`. Baseline:
-  347 passed, 11 skipped. Run it twice after changes (timing tests).
+  352 passed, 11 skipped. Run it twice after changes (timing tests).
 - Lint: `python -m pyflakes tuyachroma tests`
 - GUI screenshot: build a Tk app with test data under xvfb (see tests/test_app.py
   for how to construct `App`).
@@ -53,7 +53,15 @@ Other rules:
     background apps, GAME_HOLD 2 s.
   - Reclaim after a game: if Synapse's current_pid isn't ours for 3 s, it calls
     `player.reconnect()` every 5 s, up to 5 tries (logged "Synapse shows: …").
-  - `heal()` watchdog every 30 s.
+  - `heal()` watchdog every 30 s. A restarted light worker inherits `_original` and
+    `_in_sync_mode`, so it still gives the light back as HA left it.
+  - Shutdown: `give_back(why, SHUTDOWN_TIMEOUT=8)` logs "giving N light(s) back" and
+    "all lights given back" / "not given back within …: names". winsys starts it
+    at WM_QUERYENDSESSION (Windows waits; the network is up), WM_ENDSESSION is the
+    fallback, and a cancelled shutdown restarts the sync. The 1.17.2 log (27.12
+    16:07) showed Windows ending the program ~0.6 s after the session end, before
+    two GU10s were given back: hence the early start, the restore confirmed on the
+    light's ack, and no extra pause when the last color is already old.
   - Status line: `_set_status(text, level)`; `status_level()` feeds the window's dot.
   - `bulb_colors()`: what each light shows *now*, for the live strip.
   - Precise sync: a worker's color is computed at send time + one-way delay

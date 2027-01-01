@@ -450,3 +450,28 @@ def test_slowed_light_speeds_up_again_after_a_quiet_while(monkeypatch) -> None:
         assert wait_for(lambda: worker.slow_interval < slowed, 4)
     finally:
         worker.stop(2)
+
+
+def test_restore_at_stop_is_quick_when_the_last_color_is_old() -> None:
+    """At a shutdown the light is given back at once, confirmed by its ack."""
+    calls = []
+    bulb = FakeBulb(music=False)
+    real = bulb.set_multiple_values
+
+    def record(values, nowait=False):
+        calls.append(getattr(bulb, "retry", None))
+        return real(values, nowait=nowait)
+
+    bulb.retry = True
+    bulb.set_multiple_values = record
+    worker = BulbWorker(BulbConfig(name="x", id="q", ip="1", local_key="k", min_interval=0.5),
+                        device_factory=lambda _cfg: bulb)
+    worker.start()
+    assert wait_for(lambda: worker.connected)
+    worker.set_color((255, 0, 0))
+    assert wait_for(lambda: worker.status == "sterowana przez Razer")
+    time.sleep(0.6)  # the last color is older than the light's interval
+    started = time.monotonic()
+    worker.stop(3)
+    assert time.monotonic() - started < 0.3
+    assert bulb.sent[-1][1]["21"] == "white" and calls[-1] is False  # (ack only)

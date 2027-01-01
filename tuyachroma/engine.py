@@ -34,6 +34,9 @@ from .render import KEYBOARD_AREAS, Renderer
 from .screen import ScreenSampler
 
 SERVICE_CHECK_INTERVAL = 3.0
+# Windows shutdown: how long the lights get to be given back (a light that has
+# to reconnect first needs its 3 s connect timeout, sometimes twice)
+SHUTDOWN_TIMEOUT = 8.0
 KEY_EFFECTS = {"reactive", "ripple"}
 DEVICE_EFFECTS = {"reactive", "ripple", "ambient"}  # bulbs sample a device zone
 # Profiles in which a light with a captured built-in effect plays that instead
@@ -362,6 +365,7 @@ class SyncService:
         self._screen_factory = screen_factory
         self._own_pid = os.getpid() if own_pid is None else own_pid
         self._lock = threading.Lock()
+        self._give_back_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self.workers: list[BulbWorker] = []
@@ -448,6 +452,11 @@ class SyncService:
                     _LOGGER.error("%s: its thread stopped unexpectedly - starting it again",
                                   worker.cfg.name)
                     fresh = self._worker_factory(worker.cfg)
+                    # a light taken over keeps its state from before the takeover: a
+                    # fresh worker would remember our color as "how HA left it"
+                    if getattr(worker, "_in_sync_mode", False) and hasattr(fresh, "_original"):
+                        fresh._original = dict(worker._original)
+                        fresh._in_sync_mode = True
                     fresh.start()
                     self.workers[i] = fresh
                     healed.append(worker.cfg.name)
@@ -483,6 +492,26 @@ class SyncService:
             self.game_name = ""
             self.razer_kept_by_synapse = False  # judged again after the next start
             _LOGGER.info("Sync stopped")
+
+    def give_back(self, why: str, timeout: float) -> list[str]:
+        """Stop and give every light back (shutdown, sleep), logging the outcome.
+
+        Returns the names of lights still not given back when the time ran out
+        (e.g. a light that had just dropped off Wi-Fi).
+        """
+        with self._give_back_lock:  # (Tk and the Windows events may both ask)
+            workers = list(self.workers)
+            if not workers and not self.running:
+                return []
+            _LOGGER.info("%s: giving %d light(s) back", why, len(workers))
+            started = time.monotonic()
+            self.stop(timeout)
+            left = [w.cfg.name for w in workers if getattr(w, "_in_sync_mode", False)]
+            if left:
+                _LOGGER.warning("%s: not given back within %.0f s: %s", why, timeout, ", ".join(left))
+            else:
+                _LOGGER.info("%s: all lights given back (%.1f s)", why, time.monotonic() - started)
+            return left
 
     @staticmethod
     def _needed_sources(configs: list[BulbConfig], idle: str) -> list[str]:

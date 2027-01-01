@@ -21,7 +21,7 @@ from typing import Any
 from . import __version__, devices_db, razer_devices, theme, updater, winsys
 from .bulbs import RESTORE_KEYS, STATUS_OFFLINE, STATUS_SCENE, STATUS_SYNC, probe_version
 from .config import IDLE_MODES, SOURCES, ZONES, AppConfig, Device, config_dir, save
-from .engine import SyncService
+from .engine import SHUTDOWN_TIMEOUT, SyncService
 from .profiles import COLOR_MODES, DIRECTIONS, EFFECTS, Profile
 from .razer import DEVICES
 from .render import KEYBOARD_AREAS, Renderer
@@ -1999,8 +1999,7 @@ class App:
             self.quit()
 
     def on_session_end(self) -> None:
-        _LOGGER.info("Windows session ending: releasing bulbs")
-        self.service.stop(timeout=4)
+        self.service.give_back("Windows session ending", SHUTDOWN_TIMEOUT)
         # If the shutdown gets cancelled, we are still alive: resume after a while.
         self.root.after(20000, self._resume_after_cancelled_shutdown)
 

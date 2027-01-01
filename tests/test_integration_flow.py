@@ -156,3 +156,33 @@ def test_sdk_service_names() -> None:
         assert razer.is_sdk_service(name), name
     for name in ("RazerAppEngine.exe", "Razer Synapse Service.exe", "rzsdk.dll", "notepad.exe"):
         assert not razer.is_sdk_service(name), name
+
+
+def test_give_back_at_shutdown_restores_and_reports(monkeypatch, caplog) -> None:
+    import logging
+
+    world, bulbs, workers, service, config = make(monkeypatch)
+    service.start(config)
+    assert wait_for(lambda: all(w.status == STATUS_SYNC for w in workers), 3)
+    with caplog.at_level(logging.INFO):
+        assert service.give_back("Windows is shutting down", 6) == []
+        assert service.give_back("Windows session ending", 6) == []  # (the second asker)
+    for bulb in bulbs.values():
+        assert bulb.sent[-1][1]["21"] == "white"  # how HA left it
+    assert "all lights given back" in caplog.text
+    assert caplog.text.count("giving 2 light(s) back") == 1
+
+
+def test_give_back_names_a_light_that_could_not_be_restored(monkeypatch, caplog) -> None:
+    world, bulbs, workers, service, config = make(monkeypatch)
+    service.start(config)
+    assert wait_for(lambda: all(w.status == STATUS_SYNC for w in workers), 3)
+    stuck = bulbs["b"]
+
+    def hang(values, nowait=False):  # the light's answer never comes
+        time.sleep(1.0)
+        return {"Err": "902", "Error": "timeout"}
+
+    stuck.set_multiple_values = hang
+    assert service.give_back("Windows is shutting down", 1.5) == ["b"]
+    assert "not given back within 2 s: b" in caplog.text

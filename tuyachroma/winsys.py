@@ -98,6 +98,7 @@ def start_system_event_listener(
     on_suspend: Callable[[], None],
     on_resume: Callable[[], None],
     on_devices_changed: Callable[[], None] | None = None,
+    on_shutdown_cancelled: Callable[[], None] | None = None,
 ) -> threading.Thread | None:
     """Hidden window receiving shutdown/logoff and sleep/resume notifications."""
     if sys.platform != "win32":
@@ -126,6 +127,7 @@ def start_system_event_listener(
     ]
     user32.GetMessageW.argtypes = [ctypes.POINTER(W.MSG), W.HWND, W.UINT, W.UINT]
     user32.ShutdownBlockReasonCreate.argtypes = [W.HWND, W.LPCWSTR]
+    user32.ShutdownBlockReasonDestroy.argtypes = [W.HWND]
     kernel32.GetModuleHandleW.restype = W.HMODULE
 
     state = {"done": False}
@@ -133,11 +135,23 @@ def start_system_event_listener(
     def wndproc(hwnd, msg, wparam, lparam):
         try:
             if msg == WM_QUERYENDSESSION:
+                # Give the lights back now, while Windows still waits for us and the
+                # network is surely up: after WM_ENDSESSION the program may be ended
+                # within seconds, before a slow light got its state back.
                 user32.ShutdownBlockReasonCreate(hwnd, "Przywracanie żarówek Tuya")
+                if not state["done"]:
+                    state["done"] = True
+                    on_shutdown()
+                user32.ShutdownBlockReasonDestroy(hwnd)
                 return 1
-            if msg == WM_ENDSESSION and wparam and not state["done"]:
-                state["done"] = True
-                on_shutdown()
+            if msg == WM_ENDSESSION:
+                if wparam and not state["done"]:
+                    state["done"] = True
+                    on_shutdown()
+                elif not wparam and state["done"]:
+                    state["done"] = False  # the shutdown was cancelled: we keep running
+                    if on_shutdown_cancelled is not None:
+                        on_shutdown_cancelled()
                 return 0
             if msg == WM_DEVICECHANGE:
                 if on_devices_changed is not None and wparam in (

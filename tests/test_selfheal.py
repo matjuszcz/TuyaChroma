@@ -133,3 +133,58 @@ def test_uncaught_errors_are_logged(caplog) -> None:
         import sys
 
         sys.excepthook, threading.excepthook = old_hook, old_thread_hook
+
+
+class CrashingTakenOver(BulbWorker):
+    """A light taken over (HA left it white) whose thread then dies from a bug."""
+
+    def run(self) -> None:
+        self._original = {"switch": True, "mode": "white", "brightness": 500}
+        self._in_sync_mode = True
+        raise RuntimeError("bug")
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_restarted_light_is_still_given_back_as_ha_left_it() -> None:
+    made = []
+    bulb = FakeBulb()
+
+    def factory(cfg):
+        cls = CrashingTakenOver if not made else BulbWorker
+        made.append(cls(cfg, lambda _c: bulb))
+        return made[-1]
+
+    service = engine.SyncService(reader_factory=FakeReader, worker_factory=factory, service_check=lambda: True,
+                                 output_factory=lambda: None, own_pid=1, layout_detector=lambda: "full")
+    config = AppConfig(devices=[Device(id="a", name="RGB Biuro 2", local_key="k", ip="1", enabled=True)])
+    config.settings.idle = "restore"
+    service.start(config)
+    try:
+        assert wait_for(lambda: not made[0].is_alive())
+        assert service.heal(config) == ["RGB Biuro 2"]
+        # given back as HA left it (a fresh worker knew nothing to give back)
+        assert wait_for(lambda: bool(bulb.sent) and bulb.sent[-1][1].get("21") == "white")
+    finally:
+        service.stop()
+
+
+def test_retry_pause_survives_hours_offline(monkeypatch) -> None:
+    """After ~1000 failed connects (4 h offline) the pause must not overflow."""
+    waits = []
+
+    class Offline(FakeBulb):
+        def status(self):
+            return {"Err": "905", "Error": "offline"}
+
+    worker = BulbWorker(bulbs.BulbConfig(name="RGB Biuro 1", id="g", ip="1", local_key="k"),
+                        device_factory=lambda _c: Offline())
+
+    def wait(timeout=None):
+        waits.append(timeout)
+        if len(waits) >= 1100:
+            worker._stopping.set()
+        return worker._stopping.is_set()
+
+    monkeypatch.setattr(worker._stopping, "wait", wait)
+    worker.run()  # in this thread: an exception would end the test
+    assert len(waits) >= 1100 and max(waits) == bulbs.RETRY_MAX
